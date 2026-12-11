@@ -1,0 +1,39 @@
+.pdf-cite-hover-tip {
+  position: fixed;
+  z-index: var(--layer-popover, 30);
+  max-width: 460px;
+  padding: 10px 12px 8px;
+  background: var(--background-primary);
+  color: var(--text-normal);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m, 8px);
+  box-shadow: var(--shadow-s, 0 4px 14px rgba(0,0,0,.15));
+  font-size: var(--font-ui-small, 13px);
+  line-height: 1.45;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+.pdf-cite-hover-text { white-space: normal; }
+.pdf-cite-hover-tip.pdf-cite-hover-image {
+  max-width: none;
+  padding: 6px;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.pdf-cite-hover-image canvas { display: block; background: #fff; border-radius: 4px; }
+/* Arrow pointing at the link */
+.pdf-cite-hover-tip::before,
+.pdf-cite-hover-tip::after {
+  content: "";
+  position: absolute;
+  left: var(--pch-arrow-x, 20px);
+  transform: translateX(-50%);
+  border: 8px solid transparent;
+  pointer-events: none;
+}
+.pdf-cite-hover-tip.pch-below::before { bottom: 100%; border-bottom-color: var(--background-modifier-border); }
+.pdf-cite-hover-tip.pch-below::after  { bottom: 100%; margin-bottom: -1px; border-bottom-color: var(--background-primary); }
+.pdf-cite-hover-tip.pch-above::before { top: 100%; border-top-color: var(--background-modifier-border); }
+.pdf-cite-hover-tip.pch-above::after  { top: 100%; margin-top: -1px; border-top-color: var(--background-primary); }

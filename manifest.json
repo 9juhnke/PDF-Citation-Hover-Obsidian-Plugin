@@ -1,0 +1,9 @@
+{
+  "id": "pdf-cite-hover",
+  "name": "PDF Citation Hover",
+  "version": "1.3.0",
+  "minAppVersion": "1.5.0",
+  "description": "Hover a citation like [53] in a PDF to see its bibliography entry. Cmd/Ctrl+hover previews section, figure and table links.",
+  "author": "Sonny",
+  "isDesktopOnly": true
+}
