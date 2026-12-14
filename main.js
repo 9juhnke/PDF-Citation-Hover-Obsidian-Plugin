@@ -110,30 +110,83 @@ function gutterAfter(lines, destX, pageWidth) {
 
 const LABEL_RE = /^(\[\s*[\w.+-]+\s*\]|\d{1,3}\.\s)/;
 
-async function extractAt(doc, target) {
+// "[207] Sinong Wang …" -> "207", "12. Foo" -> "12"
+function labelKey(text) {
+  const m = /^\[\s*([\w.+-]+)\s*\]/.exec(text) || /^(\d{1,3})\.\s/.exec(text);
+  return m ? m[1] : null;
+}
+
+// Visible text of the link "[208]" -> "208"; null for author-year links like "Wang et al."
+function keyFromLinkText(text) {
+  if (!text) return null;
+  const t = text.replace(/^[\s\[(]+|[\s\]),;.:]+$/g, "");
+  return /^[\w.+-]{1,12}$/.test(t) ? t : null;
+}
+
+// Reads the characters of the text layer that lie inside the link's rectangle.
+function linkText(a) {
+  const page = a.closest(".page");
+  const layer = page && page.querySelector(".textLayer");
+  if (!layer) return "";
+  const r = a.getBoundingClientRect();
+  if (!r.width || !r.height) return "";
+  const doc = a.ownerDocument;
+  const walker = doc.createTreeWalker(layer, 4 /* NodeFilter.SHOW_TEXT */);
+  const range = doc.createRange();
+  let out = "";
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const pr = n.parentElement && n.parentElement.getBoundingClientRect();
+    if (!pr || pr.right < r.left || pr.left > r.right || pr.bottom < r.top || pr.top > r.bottom) continue;
+    const t = n.nodeValue;
+    for (let k = 0; k < t.length; k++) {
+      range.setStart(n, k);
+      range.setEnd(n, k + 1);
+      const cr = range.getBoundingClientRect();
+      const cx = (cr.left + cr.right) / 2, cy = (cr.top + cr.bottom) / 2;
+      if (cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom) out += t[k];
+    }
+  }
+  return out;
+}
+
+async function extractAt(doc, target, expected) {
   const page = await doc.getPage(target.pageIndex + 1);
   const tc = await page.getTextContent();
   const lines = groupLines(tc.items);
   const view = page.view || [0, 0, 612, 792];
   const rightBound = gutterAfter(lines, target.x, view[2]);
-  const res = pickLines(lines, target, rightBound);
-  if (res.count < 2 && rightBound !== Infinity) {
+  const res = pickLines(lines, target, rightBound, expected);
+  const wrong = expected && res.key !== expected;
+  if ((res.count < 2 || wrong) && rightBound !== Infinity) {
     // Entry starts at the top of the next column (anchor stayed at the column end)
     let colX = Infinity;
     for (const l of lines) for (const it of l.items) if (it.x >= rightBound && it.x < colX) colX = it.x;
     if (colX !== Infinity) {
       const nextBound = gutterAfter(lines, colX, view[2]);
-      const res2 = pickLines(lines, { x: colX, y: null }, nextBound);
-      if (res2.count >= 2) return res2;
+      const res2 = pickLines(lines, { x: colX, y: null }, nextBound, expected);
+      if (wrong ? res2.key === expected : res2.count >= 2) return res2;
     }
   }
   return res;
 }
 
-function pickLines(lines, target, rightBound) {
+function pickLines(lines, target, rightBound, expected) {
   let startIdx = target.y == null ? 0 : lines.findIndex((l) => l.y <= target.y - 3);
   let label = false;
-  if (target.y != null) {
+  if (expected) {
+    // We know which label the link shows (e.g. 208): take the line with exactly that
+    // label that is nearest to the destination, instead of the first label we meet.
+    let ref = target.y == null ? 0 : lines.findIndex((l) => l.y <= target.y + 2);
+    if (ref < 0) ref = lines.length;
+    let best = -1;
+    for (let i = 0; i < lines.length; i++) {
+      const seg = segmentFrom(lines[i], target.x, rightBound);
+      if (!seg || labelKey(seg.text) !== expected) continue;
+      if (best < 0 || Math.abs(i - ref) < Math.abs(best - ref)) best = i;
+    }
+    if (best >= 0) { startIdx = best; label = true; }
+  }
+  if (target.y != null && !label) {
     // Destinations often sit one line too high: look for a label like [207] in the first lines.
     const loose = lines.findIndex((l) => l.y <= target.y + 2);
     if (loose >= 0) {
@@ -156,7 +209,7 @@ function pickLines(lines, target, rightBound) {
       }
     }
   }
-  if (startIdx < 0) return { count: 0, text: "", label: false };
+  if (startIdx < 0) return { count: 0, text: "", label: false, key: null };
 
   const picked = [];
   let firstX = null, contX = null, firstSpacing = null, lastY = null;
@@ -185,7 +238,8 @@ function pickLines(lines, target, rightBound) {
     else if (/[–\/]$/.test(text)) text += t;
     else text += " " + t;
   }
-  return { count: picked.length, text: text.trim(), label: label || LABEL_RE.test(text) };
+  text = text.replace(/\b(https?:)\s+\/\//g, "$1//").trim(); // "https: //arxiv…" -> "https://arxiv…"
+  return { count: picked.length, text, label: label || LABEL_RE.test(text), key: labelKey(text) };
 }
 
 /* ---------- Find the pdf.js viewer for an element ---------- */
@@ -365,7 +419,9 @@ class PdfCiteHoverPlugin extends obsidian.Plugin {
       const destRaw = parseHref(a.getAttribute("href"));
       const target = await resolveDest(pdfDocument, destRaw);
       if (!target) return null;
-      const res = await extractAt(pdfDocument, target);
+      let expected = null;
+      try { expected = keyFromLinkText(linkText(a)); } catch (e) { /* text layer not ready */ }
+      const res = await extractAt(pdfDocument, target, expected);
       // Citation: named destination "cite.…" or the entry starts with a label like [207].
       const isCite = (typeof destRaw === "string" && /^cite\./i.test(destRaw)) || res.label;
       if (isCite && res.text) return { cite: true, text: res.text };
@@ -424,4 +480,4 @@ class PdfCiteHoverPlugin extends obsidian.Plugin {
 }
 
 module.exports = PdfCiteHoverPlugin;
-module.exports._test = { parseHref, resolveDest, extractAt, renderSnippet };
+module.exports._test = { parseHref, resolveDest, extractAt, renderSnippet, pickLines, labelKey, keyFromLinkText };
